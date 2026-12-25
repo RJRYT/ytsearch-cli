@@ -1,22 +1,34 @@
 import ora from 'ora';
-import inquirer from 'inquirer';
 import { getPlaylistItems } from 'ytsearch.js';
 import { Formatter } from '../utils/formatter';
 import { GlobalOptions } from '../types';
 import Table from 'cli-table3';
 import chalk from 'chalk';
+import { fetchPages, getPaginationMode } from '../utils/pagination';
 
 export async function playlistCommand(playlistId: string, options: GlobalOptions = {}): Promise<void> {
   const spinner = ora('Fetching playlist...').start();
   
   try {
+    const paginationMode = getPaginationMode(options);
     const playlistPage = await getPlaylistItems(playlistId, {
-      limit: parseInt(options.limit?.toString() || "50")
+      limit: parseInt(options.limit?.toString() || "50"),
+      language: options.language,
+      region: options.region,
     });
     spinner.stop();
 
+    const pages = await fetchPages(playlistPage, paginationMode);
+
     if (options.json) {
-      console.log(JSON.stringify(playlistPage, null, 2));
+      const multiPageRequest =
+        paginationMode.type === 'all' || paginationMode.type === 'pages';
+      console.log(JSON.stringify(multiPageRequest ? pages : pages[0] ?? null, null, 2));
+      return;
+    }
+
+    if (pages.length === 0) {
+      console.log(Formatter.formatWarning('No videos found on that page.'));
       return;
     }
 
@@ -55,10 +67,9 @@ export async function playlistCommand(playlistId: string, options: GlobalOptions
     console.log(infoTable.toString());
 
     // Display videos
-    let currentPage = playlistPage;
-    let pageNumber = 1;
-
-    while (true) {
+    pages.forEach((currentPage, index) => {
+      const pageNumber =
+        paginationMode.type === 'page' ? paginationMode.number : index + 1;
       console.log(chalk.bold.cyan(`\n── Page ${pageNumber} ──`));
       
       const videosTable = new Table({
@@ -89,36 +100,7 @@ export async function playlistCommand(playlistId: string, options: GlobalOptions
       });
 
       console.log(videosTable.toString());
-
-      // Check if there's a next page
-      if (!currentPage.metadata.hasNextPage) {
-        console.log(Formatter.formatSuccess(`Displayed all ${currentPage.videos.length} videos from the playlist`));
-        break;
-      }
-
-      // Ask user if they want to see the next page
-      const { loadMore } = await inquirer.prompt([{
-        type: 'confirm',
-        name: 'loadMore',
-        message: 'Load next page?',
-        default: false
-      }]);
-
-      if (!loadMore) {
-        break;
-      }
-
-      const nextSpinner = ora('Loading next page...').start();
-      try {
-        currentPage = await currentPage.nextPage() as any;
-        nextSpinner.stop();
-        pageNumber++;
-      } catch (error) {
-        nextSpinner.stop();
-        console.log(Formatter.formatError('Failed to load next page'));
-        break;
-      }
-    }
+    });
 
   } catch (error: any) {
     spinner.stop();

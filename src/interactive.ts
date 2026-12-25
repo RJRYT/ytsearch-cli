@@ -7,9 +7,15 @@ import {
   SearchType,
   VideoResult,
   SearchResult,
+  YtSearchError,
 } from "ytsearch.js";
 import { Formatter } from "./utils/formatter";
 import { GlobalOptions } from "./types";
+import {
+  ChannelAction,
+  fetchChannelData,
+  formatChannelData,
+} from "./commands/channel";
 import chalk from "chalk";
 import Table from "cli-table3";
 
@@ -87,6 +93,7 @@ export class InteractiveCLI {
           { name: "🔴 Search Live Streams", value: "live" },
           { name: "🔍 Get Video Details", value: "details" },
           { name: "📚 Browse Playlist Videos", value: "playlist-videos" },
+          { name: "📺 Browse Channel Data", value: "channel-data" },
           { name: "🌐 Search All Types", value: "any" },
           new inquirer.Separator(),
           { name: "⚙️  Configure Settings", value: "settings" },
@@ -115,6 +122,9 @@ export class InteractiveCLI {
         break;
       case "playlist-videos":
         await this.handlePlaylistVideos();
+        break;
+      case "channel-data":
+        await this.handleChannelData();
         break;
       case "settings":
         _nextAction = "mainmenu";
@@ -183,6 +193,8 @@ export class InteractiveCLI {
         type: type,
         limit: answers.limit,
         sort: answers.sort,
+        language: this.defaultOptions.language,
+        region: this.defaultOptions.region,
       };
 
       const results = await searchYouTube(answers.query, searchOptions);
@@ -442,7 +454,11 @@ export class InteractiveCLI {
     const spinner = ora("Fetching playlist...").start();
 
     try {
-      const playlistPage = await getPlaylistItems(playlistId, { limit });
+      const playlistPage = await getPlaylistItems(playlistId, {
+        limit,
+        language: this.defaultOptions.language,
+        region: this.defaultOptions.region,
+      });
       spinner.stop();
 
       if (mode === "json") {
@@ -561,6 +577,79 @@ export class InteractiveCLI {
     }
   }
 
+  private async handleChannelData(): Promise<void> {
+    const { action } = await inquirer.prompt([
+      {
+        type: "list",
+        name: "action",
+        message: "What channel data would you like to fetch?",
+        choices: [
+          { name: "📊 Channel metadata and statistics", value: "details" },
+          { name: "ℹ️  Channel About page", value: "about" },
+          { name: "🎥 Channel videos", value: "videos" },
+          { name: "📋 Channel playlists", value: "playlists" },
+        ],
+      },
+    ]);
+    const channelAction = action as ChannelAction;
+
+    const { channel } = await inquirer.prompt([
+      {
+        type: "input",
+        name: "channel",
+        message: "Enter channel ID, @handle, or URL:",
+        validate: (input: string) =>
+          input.trim().length > 0 || "Please enter a channel ID, @handle, or URL",
+        filter: (input: string) => input.trim(),
+      },
+    ]);
+
+    const { mode } = await inquirer.prompt([
+      {
+        type: "list",
+        name: "mode",
+        message: "Display mode:",
+        choices: [
+          { name: "📊 Formatted output", value: "formatted" },
+          { name: "📄 JSON", value: "json" },
+        ],
+      },
+    ]);
+
+    const spinner = ora("Fetching channel data...").start();
+    try {
+      const data = await fetchChannelData(channel, channelAction, {
+        language: this.defaultOptions.language,
+        region: this.defaultOptions.region,
+      });
+      spinner.stop();
+
+      if (mode === "json") {
+        console.log(JSON.stringify(data, null, 2));
+      } else if (Array.isArray(data) && data.length === 0) {
+        console.log(Formatter.formatWarning("No results found."));
+      } else {
+        console.log(
+          Formatter.createHeader(`Channel ${channelAction}: ${channel}`)
+        );
+        console.log(formatChannelData(channelAction, data));
+      }
+    } catch (error: unknown) {
+      spinner.stop();
+      if (error instanceof YtSearchError) {
+        console.log(Formatter.formatError(`${error.code}: ${error.message}`));
+      } else if (error instanceof Error) {
+        console.log(
+          Formatter.formatError(`Unexpected error: ${error.message}`)
+        );
+      } else {
+        console.log(
+          Formatter.formatError("Unexpected error while fetching channel data.")
+        );
+      }
+    }
+  }
+
   private async handleSettings(): Promise<void> {
     const { setting } = await inquirer.prompt([
       {
@@ -571,6 +660,8 @@ export class InteractiveCLI {
           { name: "📊 Default Display Mode", value: "mode" },
           { name: "🔢 Default Result Limit", value: "limit" },
           { name: "📈 Default Sort Method", value: "sort" },
+          { name: "🌍 Default Language (hl)", value: "language" },
+          { name: "🗺️  Default Region (gl)", value: "region" },
           { name: "🔙 Back to Main Menu", value: "back" },
         ],
       },
@@ -643,6 +734,88 @@ export class InteractiveCLI {
           Formatter.formatSuccess(`Default sort method set to: ${newSort}`)
         );
         break;
+
+      case "language":
+      case "region": {
+        const option: "language" | "region" =
+          setting === "language" ? "language" : "region";
+        const label = option === "language" ? "language" : "region";
+        const presets =
+          option === "language"
+            ? [
+                { name: "English (en)", value: "en" },
+                { name: "Spanish (es)", value: "es" },
+                { name: "French (fr)", value: "fr" },
+                { name: "German (de)", value: "de" },
+                { name: "Hindi (hi)", value: "hi" },
+                { name: "Japanese (ja)", value: "ja" },
+                { name: "Portuguese (pt)", value: "pt" },
+                { name: "Chinese (zh-Hans)", value: "zh-Hans" },
+              ]
+            : [
+                { name: "United States (US)", value: "US" },
+                { name: "United Kingdom (GB)", value: "GB" },
+                { name: "Canada (CA)", value: "CA" },
+                { name: "Australia (AU)", value: "AU" },
+                { name: "India (IN)", value: "IN" },
+                { name: "Germany (DE)", value: "DE" },
+                { name: "Japan (JP)", value: "JP" },
+                { name: "France (FR)", value: "FR" },
+                { name: "Brazil (BR)", value: "BR" },
+              ];
+        const customValue = "__custom__";
+        const clearValue = "__default__";
+        const { selectedValue } = await inquirer.prompt([
+          {
+            type: "list",
+            name: "selectedValue",
+            message: `Choose default ${label}:`,
+            choices: [
+              ...presets,
+              { name: "Enter a custom code", value: customValue },
+              {
+                name: `Use library default (${option === "language" ? "en" : "US"})`,
+                value: clearValue,
+              },
+            ],
+            default:
+              this.defaultOptions[option] &&
+              presets.some(
+                (preset) => preset.value === this.defaultOptions[option]
+              )
+                ? this.defaultOptions[option]
+                : clearValue,
+          },
+        ]);
+
+        let value: string | undefined;
+        if (selectedValue === customValue) {
+          const answer = await inquirer.prompt([
+            {
+              type: "input",
+              name: "value",
+              message: `Enter ${label} code:`,
+              default: this.defaultOptions[option],
+              validate: (input: string) =>
+                input.trim().length > 0 || `Please enter a ${label} code`,
+              filter: (input: string) => input.trim(),
+            },
+          ]);
+          value = answer.value;
+        } else if (selectedValue !== clearValue) {
+          value = selectedValue;
+        }
+
+        this.defaultOptions[option] = value;
+        console.log(
+          Formatter.formatSuccess(
+            value
+              ? `Default ${label} set to: ${value}`
+              : `Default ${label} cleared`
+          )
+        );
+        break;
+      }
     }
   }
 }

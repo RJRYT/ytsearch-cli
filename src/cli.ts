@@ -6,6 +6,7 @@ import { Formatter } from "./utils/formatter";
 import { searchCommand } from "./commands/search";
 import { detailsCommand } from "./commands/details";
 import { playlistCommand } from "./commands/playlist";
+import { channelCommand } from "./commands/channel";
 import { InteractiveCLI } from "./interactive";
 
 const packageJson = require("../package.json");
@@ -44,8 +45,31 @@ program
     "display mode: default, compact, online, detailed",
     "default"
   )
+  .option(
+    "--language, --hl <code>",
+    "language code for localized results (hl)"
+  )
+  .option(
+    "--region, --gl <code>",
+    "region code for region-specific results (gl)"
+  )
   .option("-j, --json", "output raw JSON instead of formatted display", false)
+  .option("--all", "fetch and display all available pages")
+  .option("--pages <number>", "fetch up to this many pages", (value) =>
+    parsePositiveInteger(value)
+  )
+  .option("--page <number>", "fetch and display only this page", (value) =>
+    parsePositiveInteger(value)
+  )
   .option("-w, --watch", "start interactive watch mode", false);
+
+function parsePositiveInteger(value: string): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error("Expected a positive integer.");
+  }
+  return parsed;
+}
 
 // Video search command
 program
@@ -101,6 +125,34 @@ program
   .description("get videos from a playlist with pagination")
   .action(async (playlistId: string) => {
     await playlistCommand(playlistId, program.opts());
+  });
+
+program
+  .command("channel-details <channel>")
+  .description("get metadata and statistics for a YouTube channel")
+  .action(async (channel: string) => {
+    await channelCommand(channel, "details", program.opts());
+  });
+
+program
+  .command("channel-about <channel>")
+  .description("get About page details for a YouTube channel")
+  .action(async (channel: string) => {
+    await channelCommand(channel, "about", program.opts());
+  });
+
+program
+  .command("channel-videos <channel>")
+  .description("list videos from a YouTube channel")
+  .action(async (channel: string) => {
+    await channelCommand(channel, "videos", program.opts());
+  });
+
+program
+  .command("channel-playlists <channel>")
+  .description("list playlists from a YouTube channel")
+  .action(async (channel: string) => {
+    await channelCommand(channel, "playlists", program.opts());
   });
 
 // Default search command (search all types)
